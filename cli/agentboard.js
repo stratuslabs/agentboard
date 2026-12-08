@@ -55,6 +55,51 @@ function blankDescriptionError(flag, id) {
     `To empty a description on purpose, run: agentboard notes ${id} --clear`;
 }
 
+// ---- Comments -------------------------------------------------------------
+
+// A card id as commands take it: its number, or its key (AB-142).
+const CARD_ID = /^([1-9][0-9]*|[A-Za-z][A-Za-z0-9]{1,9}-[1-9][0-9]*)$/;
+
+const NO_COMMENTS = "This AgentBoard server doesn't have comments yet. Update it to post and read them.";
+
+// True when a comments request failed because the server predates comments
+// (AB-83): core answers a route it doesn't have with a JSON "No API route"
+// 404, and older servers with an HTML page. A missing card is a JSON 404 too,
+// with another message, and stays an error.
+function commentsMissing(err) {
+  return err instanceof CliError && err.status === 404 && (err.apiError === null || /^No API route\b/.test(err.apiError));
+}
+
+function commentAuthor(comment) {
+  return `${comment.author_name} (${comment.author_type === "agent" ? "agent" : "person"})`;
+}
+
+// "2026-12-08 19:40 UTC", or the value as sent if it isn't a date.
+function commentTime(value) {
+  const d = new Date(value);
+  return Number.isNaN(d.getTime()) ? String(value ?? "") : `${d.toISOString().slice(0, 16).replace("T", " ")} UTC`;
+}
+
+// Comments for reading: who and when on one line, then the text indented
+// under it, a blank line between comments.
+function formatComments(comments) {
+  if (comments.length === 0) return "(no comments)\n";
+  return comments
+    .map((c) => {
+      const body = String(c.body ?? "").replace(/\s+$/, "").split("\n").map((line) => (line ? `  ${line}` : "")).join("\n");
+      return `#${c.id}  ${commentAuthor(c)}  ${commentTime(c.created_at)}\n${body}`;
+    })
+    .join("\n\n") + "\n";
+}
+
+// A comment just posted. --quiet prints the card key for notes --append, as
+// it always has, and the comment id for comment add.
+function outputComment(comment, ref, flags, quietField = null) {
+  if (flags.json) output(comment, flags);
+  else if (flags.quiet) process.stdout.write(`${quietField ? comment[quietField] : ref}\n`);
+  else process.stdout.write(`Posted comment ${comment.id} on ${ref} as ${commentAuthor(comment)}\n`);
+}
+
 // "12 characters", counted as people count them, not in UTF-16 code units.
 function characters(text) {
   const n = Array.from(String(text ?? "")).length;
@@ -209,6 +254,8 @@ const COMMAND_FLAGS = {
   "subtask undo": [],
   "subtask rename": [],
   "subtask remove": [],
+  "comment list": [],
+  "comment add": [],
   enroll: ["url", "name", "force"],
 };
 
@@ -251,7 +298,7 @@ const FLAG_HELP = {
   position: ["<n>", "Position on the board"],
   set: ["<text>", "Replace the description. Empty text is refused; use --clear"],
   clear: ["", "Empty the description on purpose"],
-  append: ["<text>", "Add text to the end of the description"],
+  append: ["<text>", "Post the text as a comment on the card. The description is not changed"],
   key: ["<k>", "Key to change (with --value)"],
   value: ["<v>", "Value to set: JSON, or plain text"],
   out: ["<file|dir>", "Save to this file or directory instead of printing"],
@@ -278,8 +325,9 @@ const COMMAND_HELP = {
   show: { usage: ["show <id>"], summary: "Show a card's details, with its link (url)." },
   rename: { usage: ["rename <id> <title>"], summary: "Rename a card." },
   notes: {
-    usage: ["notes <id>", "notes <id> --set <text> | --append <text> | --clear"],
-    summary: "Print a card's description, or change it with --set, --append or --clear.",
+    usage: ["notes <id>", "notes <id> --set <text> | --clear", "notes <id> --append <text>"],
+    summary:
+      "Print a card's description, or replace it with --set or empty it with --clear. --append posts a comment instead, so the description stays a short summary; 'comment list <id>' reads them.",
     flags: { quiet: "With --set, --append or --clear, the card key only. Reading prints the description either way" },
   },
   attention: { usage: ["attention <id> on|off"], summary: "Set a card's priority to urgent (on) or medium (off)." },
@@ -401,6 +449,17 @@ const COMMAND_HELP = {
   "subtask undo": { usage: ["subtask undo <subtask-id>"], summary: "Uncheck a sub-task." },
   "subtask rename": { usage: ["subtask rename <subtask-id> <title>"], summary: "Rename a sub-task." },
   "subtask remove": { usage: ["subtask remove <subtask-id>"], summary: "Delete a sub-task." },
+  "comment list": {
+    usage: ["comment list <card-id>"],
+    summary: "A card's comments, oldest first, each with who wrote it: an agent or a person.",
+    flags: { quiet: "Comment ids only" },
+  },
+  "comment add": {
+    usage: ["comment add <card-id> <text>"],
+    summary:
+      "Post a comment on a card, as AGENTBOARD_AGENT_NAME (or the agent your key belongs to). Same as notes <id> --append. Text that starts with \"--\" goes after --.",
+    flags: { quiet: "The new comment's id only" },
+  },
   enroll: {
     usage: ["enroll <enrollment-token> --url <server>"],
     summary:
@@ -1056,14 +1115,21 @@ function makeReq(baseUrl, password, agentName) {
     const text = await res.text();
     if (!res.ok) {
       let msg = text;
+      let json = false;
       try {
         const j = JSON.parse(text);
         msg = j.error || JSON.stringify(j);
+        json = true;
       } catch {
         // not JSON; show the body as it came
       }
       const hint = hints[res.status];
-      throw new CliError(`HTTP ${res.status}: ${snippet(msg) || res.statusText}${hint ? `. ${hint}` : ""}`);
+      const err = new CliError(`HTTP ${res.status}: ${snippet(msg) || res.statusText}${hint ? `. ${hint}` : ""}`);
+      // For a caller that tells one failure from another, such as a route
+      // an older server doesn't have.
+      err.status = res.status;
+      err.apiError = json ? String(msg) : null;
+      throw err;
     }
     if (!text) return {};
     try {
@@ -1513,7 +1579,10 @@ Simple Commands (use AGENTBOARD_PRODUCT / AGENTBOARD_BOARD env vars):
   show <id>                            Show card details, with its link (url)
   rename <id> <title>                  Rename a card
   notes <id>                           View description
-    --set <text>  --append <text>  --clear
+    --set <text>  --clear              Replace or empty it
+    --append <text>                    Post a comment (the description is unchanged)
+  comment list <id>                    A card's comments, oldest first
+  comment add <id> <text>              Post a comment
   attention <id> on|off                Set priority to urgent/medium
   my-tasks                             Tasks assigned to AGENTBOARD_AGENT_NAME,
                                        with product, board and column (--fields <a,b>)
@@ -1765,19 +1834,48 @@ async function main() {
             : `Replaced the description of ${ref} (was ${was}, now ${characters(description)}).\n`
         );
       } else if (flags.append !== undefined) {
+        // A note is a comment now (AB-83), so progress updates stop piling
+        // into the description. Read first for the card's key, and so a
+        // missing card fails before anything is posted.
+        if (isBlank(flags.append)) die(`--append has no text, so there is nothing to post on ${cardId}. Nothing was changed.`);
         const card = await req("GET", `/api/cards/${cardId}`);
-        const current = card.description || "";
-        const sep = current ? "\n" : "";
-        const data = await req("PATCH", `/api/cards/${cardId}`, {
-          description: current + sep + String(flags.append),
-        });
-        outputCard(data, flags);
+        const ref = cardRef(card) ?? cardId;
+        let comment = null;
+        try {
+          comment = await req("POST", `/api/cards/${card.id}/comments`, { body: String(flags.append) });
+        } catch (err) {
+          if (!commentsMissing(err)) throw err;
+        }
+        if (comment) {
+          outputComment(comment, ref, flags);
+        } else {
+          // A server from before comments: add to the description, as
+          // --append always did, rather than lose the note.
+          const current = card.description || "";
+          const sep = current ? "\n" : "";
+          const data = await req("PATCH", `/api/cards/${card.id}`, {
+            description: current + sep + String(flags.append),
+          });
+          outputCard(data, flags);
+          process.stderr.write(
+            `This server doesn't have comments yet, so the text was added to the end of the description of ${ref}. ` +
+              "Update AgentBoard to post it as a comment.\n"
+          );
+        }
       } else {
         const card = await req("GET", `/api/cards/${cardId}`);
         if (flags.json) {
           process.stdout.write(JSON.stringify({ description: card.description }, null, 2) + "\n");
         } else {
           process.stdout.write((card.description || "(no notes)") + "\n");
+          // Updates live in comments now; say so, on stderr so the
+          // description alone stays on stdout for scripts.
+          const total = card.comment_total;
+          if (typeof total === "number" && total > 0) {
+            process.stderr.write(
+              `${total} ${total === 1 ? "comment" : "comments"}: agentboard comment list ${cardRef(card) ?? cardId}\n`
+            );
+          }
         }
       }
     }
@@ -2452,6 +2550,33 @@ async function main() {
         output(await req("PATCH", `/api/subtasks/${id}`, { title: rest }), flags);
       } else {
         output(await req("DELETE", `/api/subtasks/${id}`), flags);
+      }
+    }
+
+    // ---- comment ----
+    else if (cmd === "comment") {
+      const id = positional[2];
+      const text = positional.slice(3).join(" ");
+      const usage = {
+        list: "Usage: agentboard comment list <card-id>",
+        add: "Usage: agentboard comment add <card-id> <text>",
+      }[sub];
+      if (!usage) die(`Unknown comment command: ${sub ?? "(none)"}. Use: list, add`);
+      if (!id) die(usage);
+      if (!CARD_ID.test(id)) die(`card id must be a number or a key like AB-142. ${usage}`);
+      if (sub === "add" && isBlank(text)) die(usage);
+
+      try {
+        if (sub === "list") {
+          const comments = await req("GET", `/api/cards/${id}/comments`);
+          if (flags.json || flags.quiet) output(comments, flags);
+          else process.stdout.write(formatComments(comments));
+        } else {
+          outputComment(await req("POST", `/api/cards/${id}/comments`, { body: text }), id, flags, "id");
+        }
+      } catch (err) {
+        if (commentsMissing(err)) die(NO_COMMENTS);
+        throw err;
       }
     }
 

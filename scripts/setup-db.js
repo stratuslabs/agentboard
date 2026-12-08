@@ -147,6 +147,19 @@ async function setup() {
       UNIQUE (card_id, url)
     )
   `;
+  // Comments: a feed under a card's description, people's and agents'.
+  await sql`
+    CREATE TABLE IF NOT EXISTS comments (
+      id SERIAL PRIMARY KEY,
+      card_id INTEGER NOT NULL REFERENCES cards(id) ON DELETE CASCADE,
+      author_id INTEGER REFERENCES members(id) ON DELETE SET NULL,
+      author_name TEXT NOT NULL,
+      author_type TEXT NOT NULL CHECK (author_type IN ('human', 'agent')),
+      body TEXT NOT NULL,
+      created_at TIMESTAMP DEFAULT NOW()
+    )
+  `;
+  await sql`CREATE INDEX IF NOT EXISTS comments_card_id_idx ON comments (card_id, id)`;
   // GitHub App: installation bindings and handled deliveries.
   await db.query(GITHUB_APP_MIGRATION);
   // The self-hosted team and its default settings (the app also does this on

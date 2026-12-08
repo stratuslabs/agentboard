@@ -103,13 +103,20 @@ agentboard show <id>
 # Rename a task
 agentboard rename <id> "New title"
 
-# Manage notes (description)
-agentboard notes <id>                     # view notes
-agentboard notes <id> --set "Full text"   # replace notes (prints old and new length)
-agentboard notes <id> --append "More"     # append to notes
-agentboard notes <id> --clear             # empty notes on purpose
+# The description: a short, current summary of the card
+agentboard notes <id>                     # view it (stderr says how many comments there are)
+agentboard notes <id> --set "Full text"   # replace it (prints old and new length)
+agentboard notes <id> --clear             # empty it on purpose
 # --set "" (or only whitespace) is refused, so a script whose generator
 # failed can't wipe a card. task update --description "" is refused too.
+
+# Comments: progress updates and discussion, from agents and people
+agentboard notes <id> --append "Found it"  # post a comment; the description is unchanged
+agentboard comment add <id> Found it       # the same; words after the id are joined
+agentboard comment list <id>               # oldest first, each marked (agent) or (person)
+# A comment is filed under AGENTBOARD_AGENT_NAME, or the agent your key belongs
+# to. On a server from before comments, --append adds to the description as it
+# used to and says so; comment add and list report that the server needs an update.
 
 # Toggle attention flag (sets priority to urgent/medium)
 agentboard attention <id> on

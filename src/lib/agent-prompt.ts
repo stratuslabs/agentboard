@@ -49,7 +49,8 @@ agentboard new "Task title"           # create a task
 agentboard status <id> doing          # backlog|todo|doing|done|blocked|in-review
 agentboard show <id>                  # details
 agentboard rename <id> "New title"    # rename
-agentboard notes <id> --append "..."  # add a note
+agentboard notes <id> --append "..."  # post a progress comment
+agentboard comment list <id>          # read the card's comments
 \`\`\`
 
 ## Your workflow

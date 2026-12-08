@@ -78,7 +78,7 @@ export AGENTBOARD_PRODUCT=web-app            # the product slug, as in /acme-cor
 agentboard list                    # what's on the board
 agentboard new "Fix the login bug" --priority high
 agentboard status <id> doing
-agentboard notes <id> --append "Found it: the session cookie expired early"
+agentboard notes <id> --append "Found it: the session cookie expired early"   # a comment on the card
 agentboard status <id> done
 ```
 

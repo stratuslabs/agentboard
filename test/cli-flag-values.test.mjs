@@ -42,6 +42,9 @@ before(async () => {
         res.end(JSON.stringify({ id: 5, title: "C", description: "Old" }));
       } else if (req.method === "PATCH" && req.url === "/api/cards/5") {
         res.end(JSON.stringify({ id: 5, ...body }));
+      } else if (req.method === "POST" && req.url === "/api/cards/5/comments") {
+        res.statusCode = 201;
+        res.end(JSON.stringify({ id: 1, card_id: 5, author_name: "A", author_type: "agent", ...body }));
       } else {
         res.statusCode = 404;
         res.end(JSON.stringify({ error: "Not found" }));
@@ -106,9 +109,11 @@ test("the = form passes a bare flag name as text on purpose", async () => {
 });
 
 test("notes --append and --set keep -- lines too", async () => {
+  // --append posts a comment (AB-83); its text keeps the -- lines.
   let r = await run("notes", "5", "--append", "--flag one\n--flag two");
   assert.equal(r.code, 0, r.stderr);
-  assert.match(requests.at(-1).body.description, /Old\n+--flag one\n--flag two$/);
+  assert.equal(requests.at(-1).url, "/api/cards/5/comments");
+  assert.equal(requests.at(-1).body.body, "--flag one\n--flag two");
 
   r = await run("notes", "5", "--set", "--priority");
   assert.notEqual(r.code, 0);

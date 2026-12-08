@@ -24,6 +24,8 @@ export interface Card {
   /** Sub-task counts, from the board and card endpoints. Absent on older servers. */
   subtask_total?: number;
   subtask_done?: number;
+  /** Comment count (AB-83), on single-card responses (GET/PATCH /api/cards/:id). */
+  comment_total?: number;
   /** The card's number within its product, the 142 in AB-142. Null until the product has a key. */
   number?: number | null;
   /** The readable key, AB-142, when the endpoint already joined the product. */

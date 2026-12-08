@@ -251,6 +251,21 @@ export async function ensureTables() {
       UNIQUE (card_id, url)
     )
   `);
+  // Comments (AB-83): a feed under a card's description. The author's name
+  // and type are kept on the row, so a comment still says who wrote it, agent
+  // or person, after that member is removed (author_id goes NULL).
+  await ddl(`
+    CREATE TABLE IF NOT EXISTS comments (
+      id SERIAL PRIMARY KEY,
+      card_id INTEGER NOT NULL REFERENCES cards(id) ON DELETE CASCADE,
+      author_id INTEGER REFERENCES members(id) ON DELETE SET NULL,
+      author_name TEXT NOT NULL,
+      author_type TEXT NOT NULL CHECK (author_type IN ('human', 'agent')),
+      body TEXT NOT NULL,
+      created_at TIMESTAMP DEFAULT NOW()
+    )
+  `);
+  await ddl(`CREATE INDEX IF NOT EXISTS comments_card_id_idx ON comments (card_id, id)`);
   // GitHub App (card 1000): installation bindings and handled deliveries
   // (see github-tables.js). Needs teams.
   await ddl(GITHUB_APP_MIGRATION);
