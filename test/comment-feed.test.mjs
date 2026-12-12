@@ -81,7 +81,7 @@ test("agent and person rows share a layout; only the agent's has the bot icon an
 });
 
 test("comments read oldest first, with their light formatting", () => {
-  const html = renderFeed(ready([dylan, nova]));
+  const html = renderFeed(feed.feedReducer(feed.INITIAL_FEED, { type: "loaded", comments: [dylan, nova] }));
   assert.ok(html.indexOf('data-comment-id="11"') < html.indexOf('data-comment-id="13"'), "oldest first");
   assert.match(row(html, 11), /<a [^>]*href="https:\/\/example.com\/log"/, "links are links");
 });
@@ -121,6 +121,22 @@ test("a sent comment replaces its pending row once, even if a refresh brought it
   state = feed.feedReducer(state, { type: "sent", key: "p1", comment: sent });
   assert.deepEqual(state.comments.map((c) => c.id), [11, 14]);
   assert.deepEqual(state.pending, []);
+});
+
+test("a send that finishes after its row was discarded doesn't bring the row back", () => {
+  let state = feed.feedReducer(ready([nova]), { type: "send", key: "p1", body: "Never mind." });
+  state = feed.feedReducer(state, { type: "discard", key: "p1" });
+  const after = feed.feedReducer(state, { type: "sent", key: "p1", comment: { ...dylan, id: 15 } });
+  assert.deepEqual(after.comments.map((c) => c.id), [11, 15], "it was saved, so it shows as a comment");
+  assert.deepEqual(after.pending, []);
+});
+
+test("a refresh that left before your comment was saved doesn't drop it", () => {
+  const sent = { ...dylan, id: 14, body: "On it." };
+  let state = feed.feedReducer(ready([nova]), { type: "send", key: "p1", body: "On it." });
+  state = feed.feedReducer(state, { type: "sent", key: "p1", comment: sent });
+  state = feed.feedReducer(state, { type: "loaded", comments: [nova] }); // asked before the save
+  assert.deepEqual(state.comments.map((c) => c.id), [11, 14]);
 });
 
 test("a comment that fails to send keeps its text, says why, and offers Retry and Discard", () => {

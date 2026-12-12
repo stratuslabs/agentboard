@@ -346,6 +346,11 @@ export function PreferencesProvider({ children }: { children: React.ReactNode })
   );
 }
 
+/** The preferences, or null outside a PreferencesProvider (a card rendered on its own). */
+export function useOptionalPreferences() {
+  return useContext(PreferencesContext);
+}
+
 export function usePreferences() {
   const ctx = useContext(PreferencesContext);
   if (!ctx) throw new Error('usePreferences must be used within PreferencesProvider');
