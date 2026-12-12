@@ -35,14 +35,15 @@ function argsFor(key) {
   if (accepts.includes("value")) flags.push("--value", "v");
   if (accepts.includes("name")) flags.push("--name", "N");
   if (accepts.includes("ids")) flags.push("--ids", "1,2");
+  if (accepts.includes("email")) flags.push("--email", "a@example.com");
   if (accepts.includes("column") && !accepts.includes("product")) flags.push("--column", "todo");
   if (accepts.includes("org") && key.startsWith("product ")) flags.push("--org", "o");
   if (accepts.includes("pr")) flags.push("--pr", "https://example.com/pr/1");
-  // enroll's --url is the server; leave it to AGENTBOARD_URL like the rest.
-  if (accepts.includes("url") && !accepts.includes("pr") && key !== "enroll") flags.push("--url", "https://example.com/doc");
+  // enroll's and signup's --url is the server; leave it to AGENTBOARD_URL like the rest.
+  if (accepts.includes("url") && !accepts.includes("pr") && key !== "enroll" && key !== "signup") flags.push("--url", "https://example.com/doc");
   // Most commands take an id; the rest take a name or title. Extra
   // positionals are harmless to the ones that don't want them.
-  const positional = { status: ["1", "done"], attention: ["1", "on"], enroll: ["abe_x"] }[key] ?? ["1", "x"];
+  const positional = { status: ["1", "done"], attention: ["1", "on"], enroll: ["abe_x"], signup: [] }[key] ?? ["1", "x"];
   return [...words, ...positional, ...flags];
 }
 

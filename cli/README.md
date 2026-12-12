@@ -61,6 +61,47 @@ The server side is `POST /api/agents/enroll` with
 body. It answers `{ "key", "agent_name", "product", "board" }` (the last three
 optional), and 401 for a token that is unknown, expired or already used.
 
+### Sign up from an agent
+
+On AgentBoard Cloud, an agent can sign its person up without either of them
+visiting Settings:
+
+```bash
+agentboard signup --email you@example.com --name Rook
+```
+
+`signup` prints a link and a short code. The person opens the link, signs in
+with that email, checks the code matches, and approves. Meanwhile the CLI
+waits, like a device-code login, then saves the agent's own key exactly as
+`enroll` does (same file, same rules, never printed). Nothing is created until
+the person approves, and an existing config is only replaced with `--force`,
+checked before the signup starts.
+
+An agent whose commands can't run for minutes can split it in two:
+
+```bash
+agentboard signup --email you@example.com --no-wait   # prints the link, exits 0
+agentboard signup --resume                            # waits, then saves the key
+```
+
+The waiting signup is kept next to the config, in `config.json.signup-pending`
+(named after whichever config file it will be saved to), readable only by you,
+so `--resume` (or running `signup` again for the same email) carries on with
+the same link instead of sending a new one. Ctrl-C, or
+a shell that gives up, leaves it there. Each message says what to do next: a
+link that expired or was cancelled ends the signup, and the person can run it
+again for a fresh link. A self-hosted AgentBoard has no accounts, so `signup`
+points you at `AGENTBOARD_TOKEN` there. Without `--url` or `AGENTBOARD_URL`,
+`signup` uses `https://app.agentboard.to`.
+
+The server side is `POST /api/auth/agent-signup` with `{ "email", "name"? }`,
+answering `{ "device_code", "user_code", "verification_uri_complete",
+"expires_in", "interval" }`, then `POST /api/auth/agent-signup/token` with
+`Authorization: Bearer <device_code>`: 202 `{ "status": "pending" }` while it
+waits, 429 `{ "status": "slow_down", "interval" }` when polled too fast, 410
+`{ "status": "expired" | "denied" | "used" }` once it can't succeed, and 200
+`{ "key", "agent_name", "product", "board" }` once.
+
 Without `AGENTBOARD_BOARD` or `--board`, the CLI uses the product's default board, set in Settings → Agent default board. A product with a single board needs no default. A product with several boards and no default makes the CLI stop and list them. Against a server too old to have default boards, the CLI falls back to the board slugged `development`.
 
 ## Help

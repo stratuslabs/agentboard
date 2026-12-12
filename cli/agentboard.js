@@ -14,6 +14,7 @@ const os = require("os");
 const path = require("path");
 
 const VERSION = require("./package.json").version;
+const USER_AGENT = `agentboard-cli/${VERSION} (${process.platform} ${process.arch}; node ${process.versions.node})`;
 
 // ---- Helpers --------------------------------------------------------------
 
@@ -169,7 +170,9 @@ function applyLabelEdit(current, { add, remove }) {
 
 // ---- Arg parser -----------------------------------------------------------
 
-const BOOLEAN_FLAGS = new Set(["json", "quiet", "include-done", "help", "version", "force", "clear"]);
+const BOOLEAN_FLAGS = new Set([
+  "json", "quiet", "include-done", "help", "version", "force", "clear", "resume", "no-wait",
+]);
 
 // Flags that always take a value. The next argument is consumed even when it
 // starts with "--", so `--description "--dry-run is broken"` keeps its text
@@ -179,7 +182,7 @@ const VALUE_FLAGS = new Set([
   "priority", "assignee", "label", "description", "due", "title",
   "issue", "pr", "url", "file", "ids", "name", "emoji", "org", "type", "color",
   "avatar-url", "position", "set", "append", "key", "value", "out", "fields",
-  "add-label", "remove-label", "before", "after",
+  "add-label", "remove-label", "before", "after", "email",
 ]);
 
 // Value flags that may be given more than once. Their values collect into an
@@ -257,6 +260,7 @@ const COMMAND_FLAGS = {
   "comment list": [],
   "comment add": [],
   enroll: ["url", "name", "force"],
+  signup: ["email", "name", "url", "force", "resume", "no-wait"],
 };
 
 const GLOBAL_FLAGS = ["json", "quiet", "help", "version"];
@@ -305,6 +309,9 @@ const FLAG_HELP = {
   force: ["", "Overwrite an existing file with --out"],
   "add-label": ["<l>", "Add labels and keep the rest (a,b, or repeat the flag)"],
   "remove-label": ["<l>", "Remove only these labels (a,b, or repeat the flag)"],
+  email: ["<address>", "Email address"],
+  resume: ["", "Pick up the signup started earlier"],
+  "no-wait": ["", "Print the link and exit without waiting"],
   json: ["", "JSON output"],
   quiet: ["", "IDs only"],
 };
@@ -468,6 +475,20 @@ const COMMAND_HELP = {
       url: "Server URL (default: AGENTBOARD_URL)",
       name: "Agent name to ask for, if the setup prompt didn't set one",
       force: "Replace an existing saved config",
+    },
+  },
+  signup: {
+    usage: ["signup --email <address> [--name <agent>] [--url <server>]", "signup --resume"],
+    summary:
+      "Sign your person up for AgentBoard Cloud. Prints a link and a code for them; they open the link, sign in with that email and approve, and this agent's own key is saved like enroll's. The key is never printed. An agent that can't wait on a command can use --no-wait, send the link, then run signup --resume.",
+    flags: {
+      email: "Your person's email address. The link signs them in with it",
+      name: "This agent's name on the board (default: agent)",
+      url: "Server URL (default: AGENTBOARD_URL, else https://app.agentboard.to)",
+      force: "Replace an existing saved config",
+      resume: "Keep waiting on the signup this machine started earlier, and print its link again",
+      "no-wait": "Print the link and exit 0; run signup --resume later to finish",
+      quiet: "The link only",
     },
   },
 };
@@ -1082,6 +1103,9 @@ function makeReq(baseUrl, password, agentName) {
     if (password) headers.Authorization = `Bearer ${password}`;
     // Names the client, so a comment from here is tagged "via CLI" in the app.
     headers["X-AgentBoard-Client"] = "cli";
+    // And its version and platform, which Cloud's signup approval page shows
+    // the person, so they can tell their agent's request from someone else's.
+    headers["User-Agent"] = USER_AGENT;
     // Only send agent name on POST (card creation) to avoid silent reassignment on updates
     if (agentName && method === "POST") headers["X-Agent-Name"] = agentName;
 
@@ -1118,10 +1142,12 @@ function makeReq(baseUrl, password, agentName) {
     if (!res.ok) {
       let msg = text;
       let json = false;
+      let body = null;
       try {
         const j = JSON.parse(text);
         msg = j.error || JSON.stringify(j);
         json = true;
+        body = j;
       } catch {
         // not JSON; show the body as it came
       }
@@ -1131,6 +1157,8 @@ function makeReq(baseUrl, password, agentName) {
       // an older server doesn't have.
       err.status = res.status;
       err.apiError = json ? String(msg) : null;
+      err.body = body;
+      err.retryAfter = res.headers.get("retry-after");
       throw err;
     }
     if (!text) return {};
@@ -1243,15 +1271,15 @@ function connectionSettings(flags) {
 
 // Before the token is spent: refuse to clobber a saved config without
 // --force, and make sure the directory can take the file.
-function prepareConfigWrite(file, force) {
+function prepareConfigWrite(file, force, unspent = "the enrollment token is unused") {
   if (fs.existsSync(file) && !force) {
-    die(`${file} already exists. Pass --force to replace it (the enrollment token is unused).`);
+    die(`${file} already exists. Pass --force to replace it (${unspent}).`);
   }
   try {
     fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
     fs.accessSync(path.dirname(file), fs.constants.W_OK);
   } catch (err) {
-    die(`Can't save the config to ${file}: ${err.message}. Set AGENTBOARD_CONFIG to a writable path (the enrollment token is unused).`);
+    die(`Can't save the config to ${file}: ${err.message}. Set AGENTBOARD_CONFIG to a writable path (${unspent}).`);
   }
 }
 
@@ -1279,14 +1307,7 @@ async function enroll(positional, flags) {
   if (!token || positional.length > 2) die(ENROLL_USAGE);
   const rawUrl = flags.url || process.env.AGENTBOARD_URL;
   if (!rawUrl) die(`Pass the server with --url <server>, or set AGENTBOARD_URL. ${ENROLL_USAGE}`);
-  let parsed;
-  try {
-    parsed = new URL(rawUrl);
-  } catch {
-    die(`Not a URL: ${rawUrl}`);
-  }
-  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") die(`Not an http(s) URL: ${rawUrl}`);
-  const url = rawUrl.trim().replace(/\/+$/, "");
+  const url = serverUrl(rawUrl);
 
   const file = configPath();
   prepareConfigWrite(file, flags.force);
@@ -1326,6 +1347,349 @@ async function enroll(positional, flags) {
       `Enrolled${agentName ? ` as ${agentName}` : ""} on ${url}${scope}.\nSaved to ${file}; agentboard commands use it from now on.\n`
     );
   }
+}
+
+// ===========================================================================
+// Signing up: `agentboard signup`
+// ===========================================================================
+//
+// For a person with no AgentBoard account yet (AB-166). Their agent starts a
+// signup on Cloud and gets back a link and a short code. The person opens the
+// link, signs in with that email and approves; meanwhile the CLI polls, like
+// a device-code login, and receives this agent's own key exactly once.
+// Nothing is created until the person approves, and the CLI checks it can
+// save the key before it starts one.
+//
+// The device code is the CLI's secret for picking up the key. It is kept
+// next to the config file it will be saved to (config.json.signup-pending),
+// private like the config, so an agent whose shell gave up can run
+// `signup --resume`, and running signup again for the same email picks up the
+// waiting signup instead of starting another. Named after its config file, so
+// agents with their own AGENTBOARD_CONFIG in one directory can't pick up, or
+// replace, each other's signup.
+
+const SIGNUP_USAGE =
+  "Usage: agentboard signup --email <address> [--name <agent>] [--url <server>] [--no-wait] [--force], or agentboard signup --resume";
+const DEFAULT_SIGNUP_URL = "https://app.agentboard.to";
+const NO_SIGNUP =
+  "This server doesn't offer signup. A self-hosted AgentBoard has no accounts: set AGENTBOARD_URL and AGENTBOARD_TOKEN instead";
+// Failed polls in a row (server errors, dropped connections) to ride out
+// before giving up and leaving the signup for --resume.
+const SIGNUP_POLL_RETRIES = 5;
+// Approving extends a signup to at least 15 minutes after the approval, so a
+// signup past its first deadline may still have a key waiting.
+const SIGNUP_APPROVAL_GRACE_MS = 16 * 60 * 1000;
+
+function pendingSignupPath(file) {
+  return `${file}.signup-pending`;
+}
+
+function sameEmail(a, b) {
+  return String(a).trim().toLowerCase() === String(b).trim().toLowerCase();
+}
+
+// "14:32 UTC": when the link stops working, for a person in any time zone.
+function signupUntil(pending) {
+  const d = new Date(pending.expires_at);
+  return Number.isNaN(d.getTime()) ? "it expires" : `${d.toISOString().slice(11, 16)} UTC`;
+}
+
+// The waiting signup, or null. A file that isn't one is treated as none: it
+// couldn't be used to pick up a key anyway.
+function readPendingSignup(file) {
+  let text;
+  try {
+    text = fs.readFileSync(file, "utf8");
+  } catch (err) {
+    if (err.code === "ENOENT") return null;
+    die(`Could not read ${file}: ${err.message}`);
+  }
+  try {
+    const p = JSON.parse(text);
+    const ok = p && ["url", "device_code", "user_code", "link", "email", "expires_at"].every((k) => typeof p[k] === "string" && p[k]);
+    return ok ? p : null;
+  } catch {
+    return null;
+  }
+}
+
+function forgetPendingSignup(file) {
+  fs.rmSync(file, { force: true });
+}
+
+// Server URL from a flag or the environment, checked like enroll's.
+function serverUrl(rawUrl) {
+  let parsed;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    die(`Not a URL: ${rawUrl}`);
+  }
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") die(`Not an http(s) URL: ${rawUrl}`);
+  return rawUrl.trim().replace(/\/+$/, "");
+}
+
+function minutes(seconds) {
+  const n = Math.max(1, Math.ceil(seconds / 60));
+  return `${n} minute${n === 1 ? "" : "s"}`;
+}
+
+// A 429 from start: the server's own reason when it gave one (too many
+// signups waiting for this email), else the generic rate limit.
+function tooManySignups(err) {
+  const wait = Number(err.retryAfter);
+  const when = Number.isFinite(wait) && wait > 0 ? ` Try again in ${minutes(wait)}.` : " Try again later.";
+  if (err.apiError && !/^Too many attempts/i.test(err.apiError)) return `${err.apiError.replace(/\.?$/, ".")}${when}`;
+  return `Too many signups from here.${when}`;
+}
+
+// One poll, as a plain result. Only a 200 with a key, a 202, or an answer
+// that ends the signup counts as an answer; anything else (a 5xx, a dropped
+// connection, an HTML error page) is trouble to retry.
+async function pollSignup(req) {
+  try {
+    const res = await req("POST", "/api/auth/agent-signup/token");
+    if (res && typeof res.key === "string" && res.key) return { kind: "key", res };
+    if (res && res.status === "pending") return { kind: "pending", step: res.step || null };
+    return { kind: "retry", message: "the server's answer had no key and no status" };
+  } catch (err) {
+    if (!(err instanceof CliError)) throw err;
+    const body = err.body || {};
+    if (err.status === 429) {
+      const asked = Number(body.interval);
+      const after = Number(err.retryAfter);
+      return { kind: "slow", interval: Number.isFinite(asked) && asked > 0 ? asked : Number.isFinite(after) && after > 0 ? after : null };
+    }
+    if (err.status === 410) return { kind: "gone", status: ["expired", "denied", "used"].includes(body.status) ? body.status : "expired" };
+    if (err.status === 401) return { kind: "unknown" };
+    if (err.status === 404 || err.status === 405) return { kind: "missing" };
+    if (err.status && err.status < 500) return { kind: "fatal", message: err.message };
+    return { kind: "retry", message: err.message };
+  }
+}
+
+function signupEnded(result, pending) {
+  const again = `Run 'agentboard signup --email ${pending.email}'`;
+  switch (result.kind) {
+    case "gone":
+      if (result.status === "denied") return "The signup was cancelled from the link. Nothing was created.";
+      if (result.status === "used") return "This signup's key was already picked up. Run signup again if this agent has no key.";
+      return `The link expired before it was approved. ${again} again for a new one.`;
+    case "unknown":
+      return `The server doesn't know this signup any more. ${again} to start a new one.`;
+    case "missing":
+      return `${NO_SIGNUP}.`;
+    default:
+      return result.message;
+  }
+}
+
+// Prints the link for the person. With --json and --no-wait the link is the
+// result; otherwise it goes to stdout as text, or to stderr when stdout is
+// saved for the JSON result.
+function announceSignup(pending, flags, { again }) {
+  if (flags.quiet) {
+    process.stdout.write(`${pending.link}\n`);
+    return;
+  }
+  if (flags.json && flags["no-wait"]) {
+    output(
+      { status: "pending", url: pending.url, email: pending.email, link: pending.link, user_code: pending.user_code, expires_at: pending.expires_at },
+      flags,
+    );
+    return;
+  }
+  const lead = again ? `A signup for ${pending.email} is already waiting. ` : "";
+  const text =
+    `${lead}Send your person this link. They sign in as ${pending.email} and approve this agent; it works until ${signupUntil(pending)}:\n\n` +
+    `  ${pending.link}\n\n` +
+    `The page shows the code ${pending.user_code}. It should match.\n` +
+    (flags["no-wait"] ? "Then run 'agentboard signup --resume' to finish and save this agent's key.\n" : "");
+  (flags.json ? process.stderr : process.stdout).write(text);
+}
+
+function saveSignupKey(pending, res, file, flags) {
+  const details = { url: pending.url };
+  const agentName = res.agent_name || pending.name || "";
+  if (agentName) details.agent_name = agentName;
+  if (res.product) details.product = res.product;
+  if (res.board) details.board = res.board;
+  const saved = { url: pending.url, token: res.key };
+  for (const k of ["agent_name", "product", "board"]) if (details[k]) saved[k] = details[k];
+  try {
+    writeConfig(file, saved, flags.force);
+  } catch (err) {
+    forgetPendingSignup(pendingSignupPath(file));
+    die(
+      `Got this agent's key but couldn't save it to ${file}: ${err.message}. The key can't be picked up again; ` +
+        `run 'agentboard signup --email ${pending.email} --force' for a new one.`,
+    );
+  }
+  forgetPendingSignup(pendingSignupPath(file));
+
+  if (flags.json) {
+    output({ ...details, config: file }, flags);
+  } else if (!flags.quiet) {
+    const scope = details.product
+      ? `, working on ${details.product}${details.board ? `/${details.board}` : ""}`
+      : ". Run 'agentboard product list' to pick a product, then set AGENTBOARD_PRODUCT";
+    process.stdout.write(
+      `Signed up ${pending.email}. This agent is ${agentName || "enrolled"} on ${pending.url}${scope}.\n` +
+        `Saved to ${file}; agentboard commands use it from now on.\n`,
+    );
+  }
+}
+
+// Polls until the key comes back or the signup can't succeed. `first` is an
+// answer already in hand from a poll made before waiting.
+async function waitForSignup(pending, file, flags, first = null) {
+  const pendingFile = pendingSignupPath(file);
+  const req = makeReq(pending.url, pending.device_code, "");
+  const until = signupUntil(pending);
+  const resumeHint = `Run 'agentboard signup --resume' to keep waiting; the link works until ${until}.`;
+  let interval = Number(pending.interval) > 0 ? Number(pending.interval) : 5;
+  let failures = 0;
+  let billingSaid = false;
+  const giveUpAt = Date.parse(pending.expires_at) + SIGNUP_APPROVAL_GRACE_MS;
+
+  const onSignal = (signal) => {
+    process.stderr.write(`Still waiting. ${resumeHint}\n`);
+    process.exit(signal === "SIGINT" ? 130 : 143);
+  };
+  process.on("SIGINT", onSignal);
+  process.on("SIGTERM", onSignal);
+  if (!flags.quiet) process.stderr.write("Waiting for approval. Ctrl-C stops waiting; 'agentboard signup --resume' carries on.\n");
+
+  let result = first;
+  for (;;) {
+    if (!result) {
+      await new Promise((r) => setTimeout(r, interval * 1000));
+      result = await pollSignup(req);
+    }
+    switch (result.kind) {
+      case "key":
+        process.off("SIGINT", onSignal);
+        process.off("SIGTERM", onSignal);
+        saveSignupKey(pending, result.res, file, flags);
+        return;
+      case "pending":
+        failures = 0;
+        if (result.step === "billing" && !billingSaid && !flags.quiet) {
+          process.stderr.write("Approved. Waiting for the trial to start on the link's page.\n");
+          billingSaid = true;
+        }
+        break;
+      case "slow":
+        failures = 0;
+        interval = result.interval && result.interval > interval ? result.interval : interval + 5;
+        break;
+      case "retry":
+        failures++;
+        if (failures >= SIGNUP_POLL_RETRIES) die(`Lost touch with ${pending.url}: ${result.message}. The signup is kept. ${resumeHint}`);
+        break;
+      case "fatal":
+        die(`${result.message}. The signup is kept. ${resumeHint}`);
+        break;
+      default:
+        forgetPendingSignup(pendingFile);
+        die(signupEnded(result, pending));
+    }
+    result = null;
+    if (Date.now() > giveUpAt) {
+      forgetPendingSignup(pendingFile);
+      die(signupEnded({ kind: "gone", status: "expired" }, pending));
+    }
+  }
+}
+
+async function signup(positional, flags) {
+  if (positional.length > 1) die(SIGNUP_USAGE);
+  const email = flags.email === undefined ? "" : String(flags.email).trim();
+  if (!flags.resume && !email) die(SIGNUP_USAGE);
+
+  const file = configPath();
+  const pendingFile = pendingSignupPath(file);
+  const pending = readPendingSignup(pendingFile);
+
+  if (flags.resume) {
+    if (!pending) die("No signup is waiting on this machine. Start one with 'agentboard signup --email <address>'.");
+    if (email && !sameEmail(email, pending.email)) {
+      die(`The waiting signup is for ${pending.email}, not ${email}. Run 'agentboard signup --email ${email}' to start one for that address.`);
+    }
+    if (flags.url && normalizeServerUrl(flags.url) !== normalizeServerUrl(pending.url)) {
+      die(`The waiting signup is on ${pending.url}, not ${flags.url}.`);
+    }
+    prepareConfigWrite(file, flags.force, "the signup is still waiting");
+    announceSignup(pending, flags, { again: false });
+    if (!flags["no-wait"]) await waitForSignup(pending, file, flags);
+    return;
+  }
+
+  const url = serverUrl(flags.url || process.env.AGENTBOARD_URL || DEFAULT_SIGNUP_URL);
+  prepareConfigWrite(file, flags.force, "nothing was started");
+
+  // Running signup again for the same person picks up the signup already
+  // waiting rather than sending them a second link.
+  if (pending && sameEmail(email, pending.email) && normalizeServerUrl(url) === normalizeServerUrl(pending.url)) {
+    const expiresAt = Date.parse(pending.expires_at);
+    let first = null;
+    let resumable = expiresAt > Date.now();
+    if (!resumable && expiresAt + SIGNUP_APPROVAL_GRACE_MS > Date.now()) {
+      // Past its deadline by this clock, but an approval would have extended
+      // it, and its key is only handed out once: ask before replacing it.
+      first = await pollSignup(makeReq(pending.url, pending.device_code, ""));
+      resumable = ["key", "pending", "slow", "retry"].includes(first.kind);
+    }
+    if (resumable) {
+      if (first && first.kind === "key") {
+        saveSignupKey(pending, first.res, file, flags);
+        return;
+      }
+      announceSignup(pending, flags, { again: true });
+      if (!flags["no-wait"]) await waitForSignup(pending, file, flags, first && first.kind !== "retry" ? first : null);
+      return;
+    }
+  }
+
+  const req = makeReq(url, "", "");
+  const body = { email };
+  if (flags.name) body.name = flags.name;
+  let res;
+  try {
+    res = await req("POST", "/api/auth/agent-signup", body, { 404: NO_SIGNUP, 405: NO_SIGNUP });
+  } catch (err) {
+    if (err instanceof CliError && err.status === 429) die(tooManySignups(err));
+    throw err;
+  }
+  let link = null;
+  try {
+    const parsed = new URL(res && res.verification_uri_complete);
+    if (parsed.protocol === "https:" || parsed.protocol === "http:") link = parsed.href;
+  } catch {
+    // no usable link
+  }
+  if (!link || typeof res.device_code !== "string" || !res.device_code || typeof res.user_code !== "string" || !res.user_code) {
+    die("The server answered but sent no signup link, so nothing is waiting. Check --url, or try again.");
+  }
+  const expiresIn = Number(res.expires_in) > 0 ? Number(res.expires_in) : 1200;
+  const started = {
+    url,
+    email,
+    ...(flags.name ? { name: flags.name } : {}),
+    device_code: res.device_code,
+    user_code: res.user_code,
+    link,
+    interval: Number(res.interval) > 0 ? Number(res.interval) : 5,
+    expires_at: new Date(Date.now() + expiresIn * 1000).toISOString(),
+  };
+  try {
+    writeConfig(pendingFile, started, true);
+  } catch (err) {
+    process.stderr.write(`Warning: couldn't keep the signup in ${pendingFile} (${err.message}), so --resume won't find it.\n`);
+  }
+
+  announceSignup(started, flags, { again: false });
+  if (!flags["no-wait"]) await waitForSignup(started, file, flags);
 }
 
 // ===========================================================================
@@ -1594,6 +1958,10 @@ Simple Commands (use AGENTBOARD_PRODUCT / AGENTBOARD_BOARD env vars):
   past-due                             Overdue tasks
 
 Setup:
+  signup --email <address>             Sign your person up for AgentBoard Cloud:
+                                       prints a link for them to approve, waits,
+                                       then saves this agent's key (--name,
+                                       --no-wait, --resume, --force)
   enroll <token> --url <server>        Trade a setup prompt's one-time token for
                                        this agent's key and save it (--name, --force)
 
@@ -1654,7 +2022,7 @@ Environment:
                          Ignored where the key already names an agent.
   AGENTBOARD_PRODUCT     Default product slug for simple commands
   AGENTBOARD_BOARD       Board slug override (default: the product's default board)
-  AGENTBOARD_CONFIG      Saved config from 'enroll' (default:
+  AGENTBOARD_CONFIG      Saved config from 'enroll' or 'signup' (default:
                          ~/.config/agentboard/config.json). Used for the server
                          it was saved for, when the variables above are unset.
 `;
@@ -1699,6 +2067,10 @@ async function main() {
 
   if (positional[0] === "enroll") {
     await enroll(positional, flags);
+    return;
+  }
+  if (positional[0] === "signup") {
+    await signup(positional, flags);
     return;
   }
 
