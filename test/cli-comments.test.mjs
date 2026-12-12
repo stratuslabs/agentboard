@@ -34,7 +34,7 @@ const COMMENTS = [
 //   "ok": 201 with a comment. "no-route": the JSON 404 a server without the
 //   route gives. "html-404": an older server's HTML 404. "no-author": a 400.
 let mode = "ok";
-/** @type {{ method: string, url: string, body: unknown, agent: string | undefined }[]} */
+/** @type {{ method: string, url: string, body: unknown, agent: string | undefined, client: string | undefined }[]} */
 let requests = [];
 let server;
 let baseUrl;
@@ -45,7 +45,10 @@ before(async () => {
     req.on("data", (c) => (raw += c));
     req.on("end", () => {
       const body = raw ? JSON.parse(raw) : undefined;
-      requests.push({ method: req.method, url: req.url, body, agent: req.headers["x-agent-name"] });
+      requests.push({
+        method: req.method, url: req.url, body,
+        agent: req.headers["x-agent-name"], client: req.headers["x-agentboard-client"],
+      });
       res.setHeader("Content-Type", "application/json");
       const reply = (status, data) => {
         res.statusCode = status;
@@ -105,6 +108,17 @@ test("notes --append posts the text as a comment and never touches the descripti
   assert.ok(!requests.some((q) => q.method === "PATCH"), "no description write");
   assert.match(r.stdout, /AB-7/);
   assert.match(r.stdout, /Nova/);
+});
+
+test("the CLI names itself, so the feed can tag an agent's comment \"via CLI\"", async () => {
+  const appended = await run(["notes", "7", "--append", "Found the cause."], { agent: "Nova" });
+  assert.equal(appended.code, 0, appended.stderr);
+  const sent = [...requests];
+  const added = await run(["comment", "add", "7", "Looks right"], { agent: "Nova" });
+  assert.equal(added.code, 0, added.stderr);
+  sent.push(...requests);
+  assert.ok(sent.some((q) => q.method === "POST"), "posted a comment");
+  for (const q of sent) assert.equal(q.client, "cli", `${q.method} ${q.url}`);
 });
 
 test("notes --append --quiet prints the card key, and --json the comment", async () => {

@@ -197,6 +197,29 @@ test("an agent's comment is filed under the agent and leaves the description alo
   assert.ok(after.updated_at > before.updated_at, "a comment bumps the card, so board deltas pick it up");
 });
 
+test("a comment says where it came from: the CLI, the web app or the API", { skip }, async () => {
+  // The feed tags an agent's comment "via CLI" or "via API" (AB-83 design).
+  // The client names itself in X-AgentBoard-Client; it's a label, not a
+  // credential, so anything unknown is just "api".
+  const card = await newCard();
+  const nova = (client) => ({ headers: { "x-agent-name": "Nova", ...(client ? { "x-agentboard-client": client } : {}) } });
+  const mina = await newMember(A, "Mina", "human");
+  await setProfile(A, 41, mina.id);
+
+  const sent = [
+    await post(card.id, { body: "from the CLI" }, nova("cli")),
+    await post(card.id, { body: "from a script" }, nova()),
+    await post(card.id, { body: "from the app" }, { headers: { "x-test-user": "41", "x-agentboard-client": "web" } }),
+    await post(card.id, { body: "from somewhere" }, nova("<script>")),
+    await post(card.id, { body: "shouting" }, nova(" CLI ")),
+  ];
+  for (const r of sent) assert.equal(r.status, 201, JSON.stringify(r.data));
+  assert.deepEqual(sent.map((r) => r.data.source), ["cli", "api", "web", "api", "cli"]);
+
+  const listed = await list(card.id);
+  assert.deepEqual(listed.data.map((c) => c.source), ["cli", "api", "web", "api", "cli"]);
+});
+
 test("comments list oldest first, by id or readable key", { skip }, async () => {
   const card = await newCard();
   for (const body of ["one", "two", "three"]) {
