@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { ArrowUp, Bot, CircleAlert, LoaderCircle, Lock } from "lucide-react";
 import { Avatar, Button, cx } from "./ui";
 import RichText from "./RichText";
@@ -198,11 +198,12 @@ function PendingRow({
   onDiscard: (key: string) => void;
 }) {
   const ref = useRef<HTMLLIElement>(null);
-  // Your comment comes into view as you send it.
+  const sending = pending.status === "sending";
+  // Your comment comes into view as you send it, and again if it fails, so
+  // what went wrong and Retry aren't left below the fold.
   useLayoutEffect(() => {
     ref.current?.scrollIntoView?.({ block: "nearest" });
-  }, []);
-  const sending = pending.status === "sending";
+  }, [sending]);
   return (
     <li ref={ref} data-pending-key={pending.key} aria-busy={sending} className="flex gap-2.5">
       <Avatar name={me?.name ?? "You"} color={me?.color} size={22} className={sending ? "opacity-60" : undefined} />
@@ -309,6 +310,8 @@ export function CommentFeed({
 const MAX_LINES = 8;
 const LINE_HEIGHT = 19; // 13px at 1.45
 
+const noSubscribe = () => () => {};
+
 function sendShortcut(): string {
   if (typeof navigator === "undefined") return "⌘ Enter";
   return /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent) ? "⌘ Enter" : "Ctrl Enter";
@@ -333,6 +336,9 @@ export function CommentComposer({
   const [sending, setSending] = useState(false);
   const [focused, setFocused] = useState(false);
   const ref = useRef<HTMLTextAreaElement>(null);
+  const hintId = useId();
+  // The server can't know the platform; the client corrects it after hydrating.
+  const shortcut = useSyncExternalStore(noSubscribe, sendShortcut, () => "⌘ Enter");
 
   useLayoutEffect(() => {
     const el = ref.current;
@@ -367,7 +373,7 @@ export function CommentComposer({
 
   return (
     <form
-      className={cx("flex flex-col gap-1.5", className)}
+      className={cx("relative", className)}
       onSubmit={(e) => { e.preventDefault(); void submit(); }}
     >
       <div
@@ -382,6 +388,7 @@ export function CommentComposer({
           value={text}
           readOnly={sending}
           aria-label="Comment"
+          aria-describedby={hintId}
           placeholder="Leave a comment…"
           onChange={(e) => setText(e.target.value)}
           onFocus={() => setFocused(true)}
@@ -411,11 +418,17 @@ export function CommentComposer({
             : <ArrowUp aria-hidden className="h-[15px] w-[15px]" />}
         </button>
       </div>
-      {focused && (
-        <p className="px-1 text-[11.5px] text-text-3">
-          {sendShortcut()} to send <span aria-hidden>·</span> Markdown supported
-        </p>
-      )}
+      {/* Shown on focus only, over the space below the box: if it took room,
+          leaving the box (to click Retry, say) would move what you're clicking. */}
+      <p
+        id={hintId}
+        className={cx(
+          "pointer-events-none absolute top-full left-0 mt-0.5 px-1 text-[11.5px] leading-[14px] whitespace-nowrap text-text-3 transition-opacity duration-150",
+          focused ? "opacity-100" : "opacity-0",
+        )}
+      >
+        {shortcut} to send <span aria-hidden>·</span> Markdown supported
+      </p>
     </form>
   );
 }
