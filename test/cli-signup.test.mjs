@@ -112,7 +112,7 @@ beforeEach(() => {
   if (tmp) fs.rmSync(tmp, { recursive: true, force: true });
   tmp = fs.mkdtempSync(path.join(os.tmpdir(), "ab-signup-"));
   configPath = path.join(tmp, "agentboard", "config.json");
-  pendingPath = path.join(tmp, "agentboard", "signup-pending.json");
+  pendingPath = `${configPath}.signup-pending`;
   polls = new Map();
 });
 
@@ -360,6 +360,31 @@ test("a signup past its first deadline that was approved meanwhile is picked up,
   assert.equal(polls_().length, 1);
   assert.equal(saved().token, KEY);
   assert.ok(!fs.existsSync(pendingPath));
+});
+
+test("agents with their own config files in one directory don't share a waiting signup", async () => {
+  const configA = path.join(tmp, "agents", "a.json");
+  const configB = path.join(tmp, "agents", "b.json");
+  const a = await run(["signup", "--email", "ok@example.com", "--url", baseUrl, "--no-wait"], { AGENTBOARD_CONFIG: configA });
+  assert.equal(a.code, 0, a.stderr);
+  const pendingA = fs.readFileSync(`${configA}.signup-pending`, "utf8");
+
+  // B can't pick up, and so spend, A's key.
+  const resumed = await run(["signup", "--resume"], { AGENTBOARD_CONFIG: configB });
+  assert.notEqual(resumed.code, 0);
+  assert.match(resumed.stderr, /No signup is waiting/);
+  assert.equal(polls_().length, 0);
+
+  // B's own signup doesn't replace A's.
+  const b = await run(["signup", "--email", "billing@example.com", "--url", baseUrl, "--no-wait"], { AGENTBOARD_CONFIG: configB });
+  assert.equal(b.code, 0, b.stderr);
+  assert.equal(fs.readFileSync(`${configA}.signup-pending`, "utf8"), pendingA);
+  assert.equal(JSON.parse(fs.readFileSync(`${configB}.signup-pending`, "utf8")).email, "billing@example.com");
+
+  const done = await run(["signup", "--resume"], { AGENTBOARD_CONFIG: configA });
+  assert.equal(done.code, 0, done.stderr);
+  assert.equal(JSON.parse(fs.readFileSync(configA, "utf8")).token, KEY);
+  assert.ok(!fs.existsSync(configB), "A's key landed in B's config");
 });
 
 test("--resume with nothing waiting says how to start", async () => {

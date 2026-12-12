@@ -1360,11 +1360,13 @@ async function enroll(positional, flags) {
 // Nothing is created until the person approves, and the CLI checks it can
 // save the key before it starts one.
 //
-// The device code is the CLI's secret for picking up the key. It is kept in
-// signup-pending.json next to the config, private like the config, so an
-// agent whose shell gave up can run `signup --resume`, and running signup
-// again for the same email picks up the waiting signup instead of starting
-// another.
+// The device code is the CLI's secret for picking up the key. It is kept
+// next to the config file it will be saved to (config.json.signup-pending),
+// private like the config, so an agent whose shell gave up can run
+// `signup --resume`, and running signup again for the same email picks up the
+// waiting signup instead of starting another. Named after its config file, so
+// agents with their own AGENTBOARD_CONFIG in one directory can't pick up, or
+// replace, each other's signup.
 
 const SIGNUP_USAGE =
   "Usage: agentboard signup --email <address> [--name <agent>] [--url <server>] [--no-wait] [--force], or agentboard signup --resume";
@@ -1379,7 +1381,7 @@ const SIGNUP_POLL_RETRIES = 5;
 const SIGNUP_APPROVAL_GRACE_MS = 16 * 60 * 1000;
 
 function pendingSignupPath(file) {
-  return path.join(path.dirname(file), "signup-pending.json");
+  return `${file}.signup-pending`;
 }
 
 function sameEmail(a, b) {

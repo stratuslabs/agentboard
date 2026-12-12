@@ -84,9 +84,10 @@ agentboard signup --email you@example.com --no-wait   # prints the link, exits 0
 agentboard signup --resume                            # waits, then saves the key
 ```
 
-The waiting signup is kept in `signup-pending.json` next to the config,
-readable only by you, so `--resume` (or running `signup` again for the same
-email) carries on with the same link instead of sending a new one. Ctrl-C, or
+The waiting signup is kept next to the config, in `config.json.signup-pending`
+(named after whichever config file it will be saved to), readable only by you,
+so `--resume` (or running `signup` again for the same email) carries on with
+the same link instead of sending a new one. Ctrl-C, or
 a shell that gives up, leaves it there. Each message says what to do next: a
 link that expired or was cancelled ends the signup, and the person can run it
 again for a fresh link. A self-hosted AgentBoard has no accounts, so `signup`
