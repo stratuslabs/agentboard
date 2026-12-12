@@ -156,9 +156,11 @@ async function setup() {
       author_name TEXT NOT NULL,
       author_type TEXT NOT NULL CHECK (author_type IN ('human', 'agent')),
       body TEXT NOT NULL,
+      source TEXT NOT NULL DEFAULT 'api' CHECK (source IN ('web', 'cli', 'api')),
       created_at TIMESTAMP DEFAULT NOW()
     )
   `;
+  await sql`ALTER TABLE comments ADD COLUMN IF NOT EXISTS source TEXT NOT NULL DEFAULT 'api' CHECK (source IN ('web', 'cli', 'api'))`;
   await sql`CREATE INDEX IF NOT EXISTS comments_card_id_idx ON comments (card_id, id)`;
   // GitHub App: installation bindings and handled deliveries.
   await db.query(GITHUB_APP_MIGRATION);

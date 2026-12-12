@@ -262,9 +262,13 @@ export async function ensureTables() {
       author_name TEXT NOT NULL,
       author_type TEXT NOT NULL CHECK (author_type IN ('human', 'agent')),
       body TEXT NOT NULL,
+      source TEXT NOT NULL DEFAULT 'api' CHECK (source IN ('web', 'cli', 'api')),
       created_at TIMESTAMP DEFAULT NOW()
     )
   `);
+  // Where a comment came from, so the feed can tag an agent's "via CLI" or
+  // "via API". Added after the table first shipped to previews.
+  await ddl(`ALTER TABLE comments ADD COLUMN IF NOT EXISTS source TEXT NOT NULL DEFAULT 'api' CHECK (source IN ('web', 'cli', 'api'))`);
   await ddl(`CREATE INDEX IF NOT EXISTS comments_card_id_idx ON comments (card_id, id)`);
   // GitHub App (card 1000): installation bindings and handled deliveries
   // (see github-tables.js). Needs teams.

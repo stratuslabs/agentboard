@@ -1080,6 +1080,8 @@ function makeReq(baseUrl, password, agentName) {
     // Only set Content-Type on requests with a body
     if (body !== undefined) headers["Content-Type"] = "application/json";
     if (password) headers.Authorization = `Bearer ${password}`;
+    // Names the client, so a comment from here is tagged "via CLI" in the app.
+    headers["X-AgentBoard-Client"] = "cli";
     // Only send agent name on POST (card creation) to avoid silent reassignment on updates
     if (agentName && method === "POST") headers["X-Agent-Name"] = agentName;
 

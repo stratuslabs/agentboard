@@ -4,7 +4,7 @@ import { sql } from "../../../../../lib/sql";
 import { boardIdForCard, notifyBoard } from "../../../../../lib/realtime/notify";
 import { cardIdFromRef } from "../../../../../lib/card-location";
 import { checkCommentBody } from "../../../../../lib/comment-text";
-import { NO_AUTHOR, addComment, listComments, resolveCommentAuthor } from "../../../../../lib/comments";
+import { NO_AUTHOR, addComment, commentSource, listComments, resolveCommentAuthor } from "../../../../../lib/comments";
 import { withTenantParams } from "../../../../../lib/tenant";
 
 // Comments on a card (AB-83). GET lists them oldest first; POST adds one,
@@ -46,7 +46,7 @@ export const POST = withTenantParams<{ id: string }>(async (request: NextRequest
   const author = await resolveCommentAuthor(ctx, request.headers.get("x-agent-name"));
   if (!author) return NextResponse.json({ error: NO_AUTHOR }, { status: 400 });
 
-  const comment = await addComment(id, author, checked.body);
+  const comment = await addComment(id, author, checked.body, commentSource(request.headers.get("x-agentboard-client")));
   if (!comment) return notFound();
 
   await notifyBoard(ctx.teamId, await boardIdForCard(id));

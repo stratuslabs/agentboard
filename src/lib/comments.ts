@@ -13,6 +13,19 @@ import type { TenantContext } from "./tenant";
 
 export type CommentAuthor = { id: number; name: string; type: "human" | "agent" };
 
+/** Where a comment was written: the web app, the CLI, or anything else on the API. */
+export type CommentSource = "web" | "cli" | "api";
+
+/**
+ * Where a comment came from, from the X-AgentBoard-Client header the web app
+ * and the CLI send. It only labels the comment ("via CLI"); who wrote it
+ * comes from the credentials, so an unknown or missing value is just "api".
+ */
+export function commentSource(header: string | null): CommentSource {
+  const client = header?.trim().toLowerCase();
+  return client === "web" || client === "cli" ? client : "api";
+}
+
 /** Why a comment has no author, for the 400. */
 export const NO_AUTHOR =
   "Comments need an author. Agents: send an X-Agent-Name header (the CLI sends AGENTBOARD_AGENT_NAME) " +
@@ -66,7 +79,7 @@ export async function resolveCommentAuthor(
  * under once they're gone.
  */
 const COMMENT_COLUMNS = `
-  cm.id, cm.card_id, cm.body, cm.created_at, cm.author_id,
+  cm.id, cm.card_id, cm.body, cm.source, cm.created_at, cm.author_id,
   COALESCE(m.name, cm.author_name) AS author_name,
   COALESCE(m.type, cm.author_type) AS author_type,
   m.color AS author_color,
@@ -89,18 +102,18 @@ export async function listComments(cardId: number) {
  * when the card is gone by the time it's written. The description is never
  * touched.
  */
-export async function addComment(cardId: number, author: CommentAuthor, body: string) {
+export async function addComment(cardId: number, author: CommentAuthor, body: string, source: CommentSource = "api") {
   try {
     const { rows } = await db.query(
       `WITH added AS (
-         INSERT INTO comments (card_id, author_id, author_name, author_type, body)
-         VALUES ($1, $2, $3, $4, $5)
+         INSERT INTO comments (card_id, author_id, author_name, author_type, body, source)
+         VALUES ($1, $2, $3, $4, $5, $6)
          RETURNING *
        ), touched AS (
          UPDATE cards SET updated_at = NOW() WHERE id = $1
        )
        SELECT ${COMMENT_COLUMNS} FROM added cm LEFT JOIN members m ON m.id = cm.author_id`,
-      [cardId, author.id, author.name, author.type, body],
+      [cardId, author.id, author.name, author.type, body, source],
     );
     return rows[0] ?? null;
   } catch (e) {
