@@ -45,7 +45,8 @@ export async function getCardWithLocation(teamId: number, rawId: string | number
         THEN p.key || '-' || cards.number END AS key,
       o.id AS org_id, o.slug AS org_slug, o.name AS org_name,
       (SELECT COUNT(*)::int FROM subtasks st WHERE st.card_id = cards.id) AS subtask_total,
-      (SELECT COUNT(*)::int FROM subtasks st WHERE st.card_id = cards.id AND st.done) AS subtask_done
+      (SELECT COUNT(*)::int FROM subtasks st WHERE st.card_id = cards.id AND st.done) AS subtask_done,
+      (SELECT COUNT(*)::int FROM comments cm WHERE cm.card_id = cards.id) AS comment_total
     FROM cards
     JOIN columns col ON col.id = cards.column_id
     JOIN boards b ON b.id = col.board_id

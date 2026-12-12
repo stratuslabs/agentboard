@@ -35,6 +35,8 @@ import { stoplistedPrefixes } from "../lib/rich-text";
 import { loadTeamProductKeys } from "../lib/team-product-keys";
 import Subtasks from "./Subtasks";
 import CardLinks from "./CardLinks";
+import { CommentComposer, CommentFeed, useCardComments } from "./CardComments";
+import { useOptionalPreferences } from "../contexts/PreferencesContext";
 import OrgProductsDialog from "./OrgProductsDialog";
 import { orgCrumbHref } from "../lib/org-slug";
 import { boardHref, isPlainClick, productHref } from "../lib/breadcrumbs";
@@ -244,6 +246,16 @@ function LinkValue({ value, placeholder, icon, onCommit }: { value: string; plac
   );
 }
 
+/** "Sep 23", with the year once it isn't this one. */
+function shortDate(iso: string): string {
+  const at = new Date(iso);
+  return at.toLocaleDateString("en-US", {
+    month: "short",
+    day: "numeric",
+    ...(at.getFullYear() === new Date().getFullYear() ? {} : { year: "numeric" }),
+  });
+}
+
 // Saves for a card queue behind each other across instances too: switching
 // between the panel and the full page remounts this component, and the new
 // one must not overtake the save the old one sent on its way out.
@@ -304,6 +316,8 @@ export default function CardDetail({
   }, [needTeamKeys]);
   const linkKeys = teamKeys ? [...ownKeys, ...teamKeys] : ownKeys;
   const rootRef = useRef<HTMLDivElement>(null);
+  const comments = useCardComments(card.id, card.updated_at);
+  const myMemberId = useOptionalPreferences()?.confirmedProfileMemberId;
 
   // --- Saving ---
   //
@@ -784,6 +798,37 @@ export default function CardDetail({
     </div>
   );
 
+  // Comments (AB-83): oldest first, newest just above the composer. The panel
+  // pins the composer below its scroll area; the full page ends the feed with it.
+  const me = members.find((m) => m.id === myMemberId) ?? null;
+  const commentFeed = (
+    <CommentFeed
+      state={comments.state}
+      showSkeleton={comments.showSkeleton}
+      me={me}
+      cardKeys={linkKeys}
+      onRetry={comments.retry}
+      onDiscard={comments.discard}
+      onReload={comments.reload}
+    />
+  );
+  const composer = <CommentComposer onSend={comments.send} />;
+  const activitySection = (
+    <section aria-labelledby={`activity-${card.id}`} className={cx("flex flex-col", isPage ? "gap-4" : "gap-3.5")}>
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+        <h3 id={`activity-${card.id}`} className="text-xs font-semibold text-text-2">Activity</h3>
+        <span className="flex-1" />
+        {!isPage && (
+          <span className="text-xs text-text-3" title={`Created ${formatDateTime(card.created_at)}`}>
+            Created {shortDate(card.created_at)} · Updated {formatRelative(card.updated_at)}
+          </span>
+        )}
+      </div>
+      {commentFeed}
+      {isPage && composer}
+    </section>
+  );
+
   const subtasksSection = <Subtasks cardId={card.id} cardUpdatedAt={card.updated_at} />;
   const linksSection = <CardLinks cardId={card.id} cardUpdatedAt={card.updated_at} />;
 
@@ -914,6 +959,7 @@ export default function CardDetail({
               {subtasksSection}
               {linksSection}
               {attachmentsSection}
+              {activitySection}
             </div>
           </div>
 
@@ -979,10 +1025,9 @@ export default function CardDetail({
         {subtasksSection}
         {linksSection}
         {attachmentsSection}
-        <p className="text-xs text-text-3">
-          Created {formatDateTime(card.created_at)} · Updated {formatRelative(card.updated_at)}
-        </p>
+        {activitySection}
       </div>
+      <div className="shrink-0 border-t border-border px-4 pt-3 pb-4">{composer}</div>
       {deleteConfirm}
     </div>
   );

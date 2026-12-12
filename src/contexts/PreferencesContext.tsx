@@ -3,6 +3,7 @@
 import { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
 import { usePathname } from 'next/navigation';
 import { confirmedProfileMember, loadPreferences } from '../lib/preferences-load';
+import { PROFILE_MEMBER_KEY } from '../lib/profile-key';
 import { normalizeCollapsed, toggleCollapsed, isCollapsed, replayChoices, type CollapsedGroups, type Grouping, groupingPrefKey, mergeGroupings, normalizeGroupings } from '../lib/list-groups';
 
 interface Preferences {
@@ -64,7 +65,8 @@ const LS_KEYS = {
   starredProducts: 'agentboard-starred-products',
   showAllOrgs: 'agentboard-show-all-orgs',
   selectedProduct: 'agentboard-selected',
-  profileMemberId: 'agentboard-profile-member-id',
+  // The server reads this one too, to file a person's comments under them.
+  profileMemberId: PROFILE_MEMBER_KEY,
   hideDoneToday: 'agentboard-hide-done-today',
   collapsedGroups: 'agentboard-collapsed-groups',
   // Local cache only. The server keeps one key per list, see groupingPrefKey.
@@ -342,6 +344,11 @@ export function PreferencesProvider({ children }: { children: React.ReactNode })
       {children}
     </PreferencesContext.Provider>
   );
+}
+
+/** The preferences, or null outside a PreferencesProvider (a card rendered on its own). */
+export function useOptionalPreferences() {
+  return useContext(PreferencesContext);
 }
 
 export function usePreferences() {
