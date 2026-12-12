@@ -208,7 +208,11 @@ the request's API key belongs to (hosted per-agent keys); else the agent an
 `X-Agent-Name` header names, registered on first use as on card creation;
 else the signed-in person's profile member. With none of those it's a `400`.
 Each comment carries `author_id`, `author_name`, `author_type` (`agent` or
-`human`), `author_color` and `author_avatar_url`. A comment keeps its author's
+`human`), `author_color`, `author_avatar_url` and `source`: where it was
+written, `web`, `cli` or `api`. A client names itself in an
+`X-AgentBoard-Client: web` or `cli` header; anything else is `api`. The app
+tags an agent's comment "via CLI" or "via API" from it. It's a label, not a
+credential, and never changes who the author is. A comment keeps its author's
 name and type after that member is removed (`author_id` becomes `null`).
 
 Posting a comment never changes the description. It bumps the card's
