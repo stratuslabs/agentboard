@@ -139,6 +139,23 @@ test("a refresh that left before your comment was saved doesn't drop it", () => 
   assert.deepEqual(state.comments.map((c) => c.id), [11, 14]);
 });
 
+test("a refresh that saw a later comment, but not yours yet, doesn't drop yours", () => {
+  // Ids are handed out before commit: yours (14) can commit after someone
+  // else's (15), so a list read in between has 15 but not 14.
+  const sent = { ...dylan, id: 14, body: "On it." };
+  const later = { ...sable, id: 15 };
+  let state = feed.feedReducer(ready([nova]), { type: "send", key: "p1", body: "On it." });
+  state = feed.feedReducer(state, { type: "sent", key: "p1", comment: sent });
+  state = feed.feedReducer(state, { type: "loaded", comments: [nova, later] });
+  assert.deepEqual(state.comments.map((c) => c.id), [11, 14, 15]);
+});
+
+test("a refresh updates comments it has, such as a renamed author", () => {
+  let state = ready([nova, sable]);
+  state = feed.feedReducer(state, { type: "loaded", comments: [{ ...nova, author_name: "Nova Prime" }, sable] });
+  assert.deepEqual(state.comments.map((c) => c.author_name), ["Nova Prime", "Sable"]);
+});
+
 test("a comment that fails to send keeps its text, says why, and offers Retry and Discard", () => {
   let state = feed.feedReducer(ready([nova]), { type: "send", key: "p1", body: "Budget check is fine." });
   state = feed.feedReducer(state, { type: "failed", key: "p1", error: "Check your connection." });

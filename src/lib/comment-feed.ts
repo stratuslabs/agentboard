@@ -54,13 +54,13 @@ function oldestFirst(comments: CardComment[]): CardComment[] {
 
 export function feedReducer(state: FeedState, action: FeedAction): FeedState {
   switch (action.type) {
-    case "loaded": {
-      // A comment saved after this list was read stays: comments can't be
-      // deleted, so anything newer than the list's newest is still there.
-      const newest = action.comments.reduce((max, c) => Math.max(max, c.id), 0);
-      const since = state.comments.filter((c) => c.id > newest);
-      return { ...state, status: "ready", comments: oldestFirst([...action.comments, ...since]) };
-    }
+    case "loaded":
+      // Comments can't be deleted, so one this feed has already seen is still
+      // there even when the list doesn't have it: the list was read before it
+      // committed. Ids don't tell you that (one handed out earlier can commit
+      // later), so keep everything and let the list's copy win.
+      // Edit/delete (AB-178) has to replace this with tombstones.
+      return { ...state, status: "ready", comments: oldestFirst([...state.comments, ...action.comments]) };
     case "loadFailed":
       // Comments already on screen stay; only a feed that never loaded is an error.
       return state.status === "loading" ? { ...state, status: "error" } : state;
