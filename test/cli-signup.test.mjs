@@ -95,6 +95,9 @@ before(async () => {
         return json(status, value, status === 429 ? { "Retry-After": "1" } : {});
       }
       if (req.url.startsWith("/selfhosted/")) return json(404, { error: "No API route for POST /api/auth/agent-signup" });
+      // What app.agentboard.to answered before Cloud's signup API was
+      // deployed, and what a self-hosted server with a password answers.
+      if (req.url.startsWith("/locked/")) return json(401, { error: "Unauthorized" });
       if (req.method === "GET" && req.url.startsWith("/api/products")) return json(200, []);
       return json(404, { error: "Not found" });
     });
@@ -240,6 +243,23 @@ test("a server without signup (self-hosted) gets a pointer to AGENTBOARD_TOKEN",
   assert.match(r.stderr, /doesn't offer signup/);
   assert.match(r.stderr, /AGENTBOARD_TOKEN/);
   assert.ok(!fs.existsSync(configPath) && !fs.existsSync(pendingPath));
+});
+
+test("a server that wants a login before signup says signup isn't open there and what to do instead", async () => {
+  const url = `${baseUrl}/locked`;
+  const r = await run(["signup", "--email", "ok@example.com", "--url", url]);
+  assert.notEqual(r.code, 0);
+  assert.equal(requests.filter((q) => q.url === "/locked/api/auth/agent-signup").length, 1);
+  assert.match(r.stderr, /HTTP 401/);
+  assert.match(r.stderr, /isn't taking agent signups/);
+  // Cloud's own way in, on the server it was pointed at.
+  assert.ok(r.stderr.includes(`${url}/signup`), r.stderr);
+  assert.match(r.stderr, /Settings → Connect an agent/);
+  // And the self-hosted one.
+  assert.match(r.stderr, /AGENTBOARD_TOKEN/);
+  assert.ok(!r.stderr.includes("The signup is kept"), r.stderr);
+  assert.ok(!fs.existsSync(configPath) && !fs.existsSync(pendingPath));
+  assert.equal(requests.filter((q) => q.url.endsWith("/token")).length, 0);
 });
 
 test("rate limits on start say when to try again", async () => {

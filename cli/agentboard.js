@@ -1373,6 +1373,16 @@ const SIGNUP_USAGE =
 const DEFAULT_SIGNUP_URL = "https://app.agentboard.to";
 const NO_SIGNUP =
   "This server doesn't offer signup. A self-hosted AgentBoard has no accounts: set AGENTBOARD_URL and AGENTBOARD_TOKEN instead";
+// Starting a signup needs no login, so a 401 means the server put signup
+// behind one: AgentBoard Cloud before agent signup went live there, or a
+// self-hosted AgentBoard with a password.
+function signupLocked(url) {
+  return (
+    `${url} wants a login before it takes a signup, so it isn't taking agent signups. ` +
+    `If it's AgentBoard Cloud, your person can sign up at ${url}/signup, then give you a setup prompt from Settings → Connect an agent. ` +
+    "A self-hosted AgentBoard has no accounts: set AGENTBOARD_URL and AGENTBOARD_TOKEN instead"
+  );
+}
 // Failed polls in a row (server errors, dropped connections) to ride out
 // before giving up and leaving the signup for --resume.
 const SIGNUP_POLL_RETRIES = 5;
@@ -1656,7 +1666,7 @@ async function signup(positional, flags) {
   if (flags.name) body.name = flags.name;
   let res;
   try {
-    res = await req("POST", "/api/auth/agent-signup", body, { 404: NO_SIGNUP, 405: NO_SIGNUP });
+    res = await req("POST", "/api/auth/agent-signup", body, { 401: signupLocked(url), 404: NO_SIGNUP, 405: NO_SIGNUP });
   } catch (err) {
     if (err instanceof CliError && err.status === 429) die(tooManySignups(err));
     throw err;
